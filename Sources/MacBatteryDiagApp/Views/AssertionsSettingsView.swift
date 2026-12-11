@@ -18,7 +18,7 @@ struct AssertionsSettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("防休眠进程、动态能耗扫描与电源配置")
                         .font(.title2.weight(.semibold))
-                    Text("自动扫描任意高耗电或阻止休眠的进程，无需终端命令，点击「深度诊断」即可 2 秒自动分析进程卡死根源")
+                    Text("自动扫描任意高耗电或阻止休眠的进程，无需终端命令，点击「深度诊断」即可快速分析进程卡死根源")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -347,7 +347,7 @@ struct AssertionsSettingsView: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(samplingPid != nil)
-        .help("对该进程执行 2 秒非侵入式调用栈采样，自动诊断是否存在卡死、渲染死循环或高 I/O")
+        .help("对该进程执行 1 秒非侵入式调用栈采样，自动诊断是否存在卡死、渲染死循环或高 I/O")
     }
 
     private func settingExplanation(_ key: String) -> String {
@@ -371,7 +371,10 @@ private struct SampleAnalysisDrawer: View {
     let onCopyCommand: (String) -> Void
 
     var body: some View {
-        let tone: Color = analysis.isAbnormal ? AppTheme.critical : AppTheme.positive
+        let tone: Color = {
+            if analysis.kind == .unavailable { return AppTheme.iconTone }
+            return analysis.isAbnormal ? AppTheme.critical : AppTheme.positive
+        }()
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {

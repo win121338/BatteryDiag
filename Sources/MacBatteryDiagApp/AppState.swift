@@ -74,7 +74,7 @@ final class AppViewModel: ObservableObject {
         samplingPid = pid
 
         Task.detached(priority: .userInitiated) {
-            let analysis = ProcessSampler.sampleAndAnalyze(pid: pid, processName: processName, durationSeconds: 2)
+            let analysis = ProcessSampler.sampleAndAnalyze(pid: pid, processName: processName, durationSeconds: 1)
             await MainActor.run {
                 self.sampleResults[pid] = analysis
                 self.samplingPid = nil

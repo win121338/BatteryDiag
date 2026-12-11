@@ -188,11 +188,17 @@ public enum ProcessInspector {
 }
 
 public enum ProcessSampler {
-    /// Runs `/usr/bin/sample <pid> <durationSeconds>` on demand and dynamically diagnoses the stack trace.
-    public static func sampleAndAnalyze(pid: Int, processName: String, durationSeconds: Int = 2) -> ProcessSampleAnalysis {
+    /// Runs `/usr/bin/sample <pid> <durationSeconds> 5 -mayDie -file <tmp>` on demand
+    /// and dynamically diagnoses the stack trace.
+    /// Using 5ms sampling interval (instead of default 1ms) cuts symbolication time by ~5x
+    /// while remaining fully accurate for detecting hangs, layout loops, audio/IO/lock blocks.
+    public static func sampleAndAnalyze(pid: Int, processName: String, durationSeconds: Int = 1) -> ProcessSampleAnalysis {
+        let tempPath = NSTemporaryDirectory() + "batterydiag_sample_\(pid)_\(UUID().uuidString).txt"
+        defer { try? FileManager.default.removeItem(atPath: tempPath) }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-        process.arguments = ["\(pid)", "\(durationSeconds)", "-mayDie"]
+        process.arguments = ["\(pid)", "\(max(1, durationSeconds))", "5", "-mayDie", "-file", tempPath]
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -229,7 +235,8 @@ public enum ProcessSampler {
             group.leave()
         }
 
-        let wait = group.wait(timeout: .now() + TimeInterval(durationSeconds + 6))
+        // Allow generous time for macOS CoreSymbolication on large GUI apps (up to 20s)
+        let wait = group.wait(timeout: .now() + TimeInterval(max(18, durationSeconds + 18)))
         if wait == .timedOut {
             process.terminate()
             return ProcessSampleAnalysis(
@@ -237,29 +244,44 @@ public enum ProcessSampler {
                 processName: processName,
                 kind: .unavailable,
                 isAbnormal: false,
-                summary: "采样超时，进程可能无响应或受系统保护。",
-                recommendation: "如该进程持续耗电，可在活动监视器尝试强制退出。"
+                summary: "符号化耗时过长已中止，该进程可能加载了大量动态库或处于不可中断内核态。",
+                recommendation: "如该进程 CPU 持续异常偏高，可在活动监视器中查看或尝试重启该应用。"
             )
         }
         process.waitUntilExit()
 
-        let outText = String(data: outBox.data, encoding: .utf8) ?? ""
+        let fileText = (try? String(contentsOfFile: tempPath, encoding: .utf8)) ?? ""
+        let stdoutText = String(data: outBox.data, encoding: .utf8) ?? ""
         let errText = (String(data: errBox.data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let sampleContent = fileText.contains("Call graph:") ? fileText : stdoutText
 
-        if outText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || process.terminationStatus != 0 && !outText.contains("Call graph:") {
-            let reason = errText.isEmpty ? "权限不足或进程已结束（系统 SIP 保护进程无法被非 root 采样）" : errText
+        if !sampleContent.contains("Call graph:") {
+            let lowerErr = errText.lowercased()
+            let friendlySummary: String
+            let friendlyRec: String
+            if lowerErr.contains("insufficient") || lowerErr.contains("permission") || lowerErr.contains("not permitted") || lowerErr.contains("root") || lowerErr.contains("cannot examine") || lowerErr.contains("privilege") {
+                friendlySummary = "「\(processName)」属于系统特权/受保护进程（root 或 SIP 保护），普通权限下无法读取其内部调用栈。"
+                friendlyRec = "这属于 macOS 正常安全限制；可结合该进程的实时 CPU/内存与防休眠声明判断，或使用 `sudo sample \(pid) 1` 查看。"
+            } else if lowerErr.contains("no process") || lowerErr.contains("does not exist") {
+                friendlySummary = "进程「\(processName)」(PID \(pid)) 已经退出，无需再采样。"
+                friendlyRec = "点击右上角「刷新」更新最新进程列表。"
+            } else {
+                friendlySummary = "未能获取进程调用栈：\(errText.isEmpty ? "目标进程受系统保护或已退出" : errText)"
+                friendlyRec = "可结合上方实时 CPU%、累计耗时与防休眠声明进行排查。"
+            }
+
             return ProcessSampleAnalysis(
                 pid: pid,
                 processName: processName,
                 kind: .unavailable,
                 isAbnormal: false,
-                summary: "未能获取进程调用栈：\(reason)",
-                recommendation: "若该进程是系统级守护进程，可结合「活动监视器」的 CPU/能耗列进一步确认，或重启电脑恢复。",
+                summary: friendlySummary,
+                recommendation: friendlyRec,
                 rawError: errText
             )
         }
 
-        return analyzeSampleOutput(outText, pid: pid, processName: processName)
+        return analyzeSampleOutput(sampleContent, pid: pid, processName: processName)
     }
 
     /// Dynamically parses any `/usr/bin/sample` text output to identify hangs, layout loops, I/O, audio, or normal idle.

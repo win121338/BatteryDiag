@@ -374,5 +374,21 @@ runTest("ProcessSampler dynamically diagnoses SwiftUI layout spin & normal idle 
     check(idleAnalysis.mainThreadBusy == false, "mainThreadBusy == false")
 }
 
+// 11. Live end-to-end ProcessSampler execution against a real child process (verifies -file output & no timeout!)
+runTest("Live ProcessSampler runs against real process without timeout") {
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    child.arguments = ["10"]
+    try child.run()
+    defer { child.terminate() }
+
+    let start = Date()
+    let result = ProcessSampler.sampleAndAnalyze(pid: Int(child.processIdentifier), processName: "sleep", durationSeconds: 1)
+    let elapsed = Date().timeIntervalSince(start)
+    check(result.kind != .unavailable, "Live sample succeeded (got \(result.kind.rawValue): \(result.summary))")
+    check(result.isAbnormal == false, "Idle sleep process is not flagged abnormal")
+    check(elapsed < 10.0, "Completed rapidly without timing out (\(String(format: "%.2f", elapsed))s)")
+}
+
 print("\nSummary: \(passed) checks passed, \(failed) failed.")
 exit(failed == 0 ? 0 : 1)
