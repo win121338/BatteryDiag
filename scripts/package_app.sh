@@ -18,9 +18,9 @@ if [[ "${SWIFT_DISABLE_SANDBOX:-0}" == "1" ]]; then
     EXTRA_ARGS+=(--disable-sandbox)
 fi
 
-swift build -c release "${EXTRA_ARGS[@]}"
+swift build -c release ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
-BIN_DIR="$(swift build -c release "${EXTRA_ARGS[@]}" --show-bin-path)"
+BIN_DIR="$(swift build -c release ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} --show-bin-path)"
 APP_BIN="$BIN_DIR/BatteryDiag"
 CLI_BIN="$BIN_DIR/battery-diag"
 
